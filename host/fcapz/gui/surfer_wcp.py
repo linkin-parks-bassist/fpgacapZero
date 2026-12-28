@@ -54,6 +54,9 @@ class SurferWcpBridge(QObject):
         if sock is None:
             return
         old = self._socket
+        # Queued commands belong to the viewer that was connected when
+        # they were issued, even if a replacement arrives before disconnect.
+        self._discard_pending()
         self._socket = sock
         sock.readyRead.connect(self._drain_incoming)
         sock.disconnected.connect(self._on_disconnected)
@@ -68,6 +71,7 @@ class SurferWcpBridge(QObject):
         s = self.sender()
         if s is self._socket:
             self._socket = None
+            self._discard_pending()
             self.status_message.emit("WCP disconnected")
 
     def _on_socket_error(self, _error: QAbstractSocket.SocketError) -> None:
@@ -93,9 +97,13 @@ class SurferWcpBridge(QObject):
             self._send_timer.start(0)
         return True
 
+    def _discard_pending(self) -> None:
+        self._send_timer.stop()
+        self._pending_frames.clear()
+
     def _send_next_frame(self) -> None:
         if not self.can_reload():
-            self._pending_frames.clear()
+            self._discard_pending()
             return
         if not self._pending_frames:
             return
@@ -145,8 +153,7 @@ class SurferWcpBridge(QObject):
         # ``self._socket`` via ``_on_disconnected`` before deleteLater would run.
         sock = self._socket
         self._socket = None
-        self._pending_frames.clear()
-        self._send_timer.stop()
+        self._discard_pending()
         if sock is not None:
             try:
                 sock.readyRead.disconnect(self._drain_incoming)
